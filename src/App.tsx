@@ -5,6 +5,7 @@ import { Route, Routes, useMatch, useNavigate } from "react-router";
 import Download from "./pages/download";
 import Playlists from "./pages/playlists";
 import Search from "./pages/search";
+import Playlist from "./pages/playlist/playlist";
 
 function App() {
   const navigate = useNavigate();
@@ -14,13 +15,14 @@ function App() {
   const activePage = isDownload ? "/" : isPlaylists ? "/playlists" : isSearch ? "/search" : undefined;
 
   return (
-      <main className="relative w-screen h-screen text-white">
+      <main className="relative w-screen h-screen text-neutral-200 overflow-hidden">
         <Routes>
           <Route path="/" element={<Download />}/>
           <Route path="/playlists" element={<Playlists />}/>
           <Route path="/search" element={<Search />}/>
+          <Route path="playlists/:playlist" element={<Playlist />} />
         </Routes>
-        <div id="navigation" className="absolute flex flex-row items-center justify-center bottom-[1rem] left-[50%] -translate-x-[50%] border-1 border-neutral-950 rounded-xl w-fit max-w-full h-[5rem] inset-shadow-sm shadow-md shadow-black/50 inset-shadow-neutral-900 py-4 px-2">
+        <div id="navigation" className="absolute bg-(--background) sticky flex flex-row items-center justify-center bottom-[1rem] left-[50%] -translate-x-[50%] border-1 border-neutral-950 rounded-xl w-fit max-w-full h-[5rem] inset-shadow-sm shadow-md shadow-black/50 inset-shadow-neutral-900 py-4 px-2">
           <ToggleGroup
             aria-label="Page navigation"
             className="w-fit"
