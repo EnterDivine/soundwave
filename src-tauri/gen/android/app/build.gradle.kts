@@ -1,4 +1,8 @@
 import java.util.Properties
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.TaskAction
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -14,8 +18,11 @@ val tauriProperties = Properties().apply {
     }
 }
 
+val downloaderVersion = "0.18.1"
+
 android {
     compileSdk = 37
+    ndkVersion = "29.0.13846066"
     namespace = "com.divine.soundwave"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
@@ -57,6 +64,50 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    packaging {
+        jniLibs.useLegacyPackaging = true
+        jniLibs.keepDebugSymbols.add("**/lib*.zip.so")
+    }
+}
+
+// The published FFmpeg payload needs the NDK C++ runtime for librubberband.
+abstract class StageFfmpegRuntime : DefaultTask() {
+    @get:InputDirectory
+    abstract val sysrootLibraries: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val output: DirectoryProperty
+
+    @TaskAction
+    fun stage() {
+        val libraryDir = sysrootLibraries.get().asFile
+        val generatedDir = output.get().asFile
+        val ndkAbiNames = mapOf(
+            "arm64-v8a" to "aarch64-linux-android",
+            "armeabi-v7a" to "arm-linux-androideabi",
+            "x86" to "i686-linux-android",
+            "x86_64" to "x86_64-linux-android",
+        )
+        ndkAbiNames.forEach { (abi, triple) ->
+            libraryDir.resolve("$triple/libc++_shared.so")
+                .copyTo(generatedDir.resolve("$abi/libc++_shared.so"), overwrite = true)
+        }
+    }
+}
+
+val ffmpegRuntimeDir = layout.buildDirectory.dir("generated/ffmpeg-runtime")
+val stageFfmpegRuntime = tasks.register<StageFfmpegRuntime>("stageFfmpegRuntime") {
+    sysrootLibraries.set(androidComponents.sdkComponents.ndkDirectory.map { ndk ->
+        val prebuiltDir = ndk.dir("toolchains/llvm/prebuilt")
+        val host = prebuiltDir.asFile.listFiles()?.singleOrNull { it.isDirectory }
+            ?: error("Could not locate the Android NDK host toolchain.")
+        prebuiltDir.dir("${host.name}/sysroot/usr/lib")
+    })
+    output.set(ffmpegRuntimeDir)
+}
+android.sourceSets.getByName("main").jniLibs.srcDir(ffmpegRuntimeDir.get().asFile)
+tasks.named("preBuild").configure {
+    dependsOn(stageFfmpegRuntime)
 }
 
 kotlin {
@@ -70,6 +121,8 @@ rust {
 }
 
 dependencies {
+    implementation("io.github.junkfood02.youtubedl-android:library:$downloaderVersion")
+    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:$downloaderVersion")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")
