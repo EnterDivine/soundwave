@@ -54,6 +54,7 @@ class AudioDownloadPlugin(activity: Activity) : Plugin(activity) {
                 check(response.exitCode == 0) {
                     response.err.trim().ifEmpty { "yt-dlp exited with status ${response.exitCode}." }
                 }
+                // Publish a shared copy and keep the private file for playback.
                 if (publish) {
                     val file = File(JSONTokener(response.out).nextValue() as String).canonicalFile
                     check(file.parentFile == directory.canonicalFile && file.isFile) {
@@ -80,9 +81,10 @@ class AudioDownloadPlugin(activity: Activity) : Plugin(activity) {
         val mimeType = when (file.extension) {
             "mp3" -> "audio/mpeg"
             "wav" -> "audio/wav"
-            "ogg" -> "audio/ogg"
+            "ogg", "opus" -> "audio/ogg"
             else -> error("Unknown audio format.")
         }
+        // Older Android versions publish through shared storage and media scanning.
         if (Build.VERSION.SDK_INT < 29) {
             val directory = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "Soundwave")
             check(directory.mkdirs() || directory.isDirectory) { "Could not create $folder." }
@@ -99,6 +101,7 @@ class AudioDownloadPlugin(activity: Activity) : Plugin(activity) {
             return
         }
 
+        // Keep the MediaStore entry pending until the copy is complete.
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Audio.Media.DISPLAY_NAME, file.name)

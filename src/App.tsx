@@ -9,17 +9,20 @@ import Playlists from "./pages/playlists";
 import Search from "./pages/search";
 import Playlist from "./pages/playlist/playlist";
 import { MediaPlayer } from "./components/media-player";
+import { loadPlaylists, savePlaylists } from "./lib/playlists";
 
 function App() {
   const [tracks, setTracks] = useState<string[]>([]);
   const [libraryError, setLibraryError] = useState("");
-  const [selection, setSelection] = useState<{ path: string; autoplay: boolean }>();
+  const [selection, setSelection] = useState<{ path: string; autoplay: boolean; queue?: string[] }>();
+  const [playlists, setPlaylists] = useState(loadPlaylists);
   const navigate = useNavigate();
   const isDownload = useMatch("/");
   const isPlaylists = useMatch("/playlists");
   const isSearch = useMatch("/search");
   const activePage = isDownload ? "/" : isPlaylists ? "/playlists" : isSearch ? "/search" : undefined;
 
+  // Merge the startup library with tracks downloaded while it loads.
   useEffect(() => {
     let active = true;
     void invoke<string[]>("list_audio").then((paths) => {
@@ -33,8 +36,31 @@ function App() {
     return () => { active = false; };
   }, []);
 
-  function onSelect(path: string) {
-    setSelection({ path, autoplay: true });
+  // Save playlist membership whenever it changes.
+  useEffect(() => { savePlaylists(playlists); }, [playlists]);
+
+  // A playlist supplies its own playback order.
+  function onSelect(path: string, queue?: string[]) {
+    setSelection({ path, autoplay: true, queue });
+  }
+
+  function createPlaylist(name: string) {
+    const id = Array.from(crypto.getRandomValues(new Uint32Array(4)), (value) => value.toString(16).padStart(8, "0")).join("");
+    setPlaylists((items) => [...items, { id, name, tracks: [] }]);
+    return id;
+  }
+
+  function addToPlaylist(id: string, path: string) {
+    setPlaylists((items) => items.map((item) => item.id === id && !item.tracks.includes(path)
+      ? { ...item, tracks: [...item.tracks, path] }
+      : item));
+  }
+
+  // Remove only the playlist entry so the download can be added again.
+  function removeFromPlaylist(id: string, path: string) {
+    setPlaylists((items) => items.map((item) => item.id === id
+      ? { ...item, tracks: item.tracks.filter((track) => track !== path) }
+      : item));
   }
 
   function addTrack(path: string) {
@@ -47,9 +73,9 @@ function App() {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <Routes>
           <Route path="/" element={<Download libraryError={libraryError} onAudioDownloaded={addTrack} />}/>
-          <Route path="/playlists" element={<Playlists />}/>
+          <Route path="/playlists" element={<Playlists playlists={playlists} onCreate={createPlaylist} />}/>
           <Route path="/search" element={<Search />}/>
-          <Route path="playlists/:playlist" element={<Playlist />} />
+          <Route path="playlists/:playlist" element={<Playlist playlists={playlists} library={tracks} onAdd={addToPlaylist} onRemove={removeFromPlaylist} onPlay={onSelect} />} />
         </Routes>
       </div>
       <footer className="flex shrink-0 flex-col gap-2 bg-background px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">

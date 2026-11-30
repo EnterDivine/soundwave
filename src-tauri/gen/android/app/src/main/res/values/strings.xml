@@ -1,4 +1,6 @@
 <resources>
     <string name="app_name">"soundwave"</string>
     <string name="main_activity_title">"soundwave"</string>
+    <string name="repeat_song_on">Repeat song</string>
+    <string name="repeat_song_off">Turn off repeat</string>
 </resources>

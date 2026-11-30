@@ -4,7 +4,7 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ArrowsCounterClockwiseIcon, CheckCircleIcon } from "@phosphor-icons/react"
 
-const sample_formats = [{label: "MP3", value: "mp3"}, {label: "WAV", value: "wav"}, {label: "OGG", value: "ogg"},]
+const sample_formats = [{label: "MP3", value: "mp3"}, {label: "WAV", value: "wav"}, {label: "OGG", value: "ogg"}, {label: "Opus", value: "opus"},]
 const sample_bitrate = [{label: "96kb/s", value: "96"}, {label: "128kb/s", value: "128"}, {label: "256kb/s", value: "256"},]
 type Preview = { title: string | null; uploader: string | null; thumbnail: string | null; duration: number | null }
 
@@ -17,6 +17,7 @@ const Download = ({ onAudioDownloaded, libraryError }: { onAudioDownloaded: (pat
   const [message, setMessage] = useState("")
   const [error, setError] = useState("")
 
+  // Fetch link details for the preview card without downloading the track.
   async function checkLink() {
     if (busy || !url.trim()) return
     setBusy("preview")
@@ -32,6 +33,7 @@ const Download = ({ onAudioDownloaded, libraryError }: { onAudioDownloaded: (pat
     }
   }
 
+  // Convert the selected format and register the finished file with the library.
   async function convert(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy || !url.trim()) return
@@ -51,6 +53,7 @@ const Download = ({ onAudioDownloaded, libraryError }: { onAudioDownloaded: (pat
     }
   }
 
+  // Estimate compressed size from duration and bitrate.
   const estimatedSize = preview?.duration && format !== "wav"
     ? ((preview.duration * Number(bitrate)) / 8000).toFixed(1)
     : "—"

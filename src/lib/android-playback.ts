@@ -8,6 +8,7 @@ type PlaybackState = {
   path?: string
   title?: string
   playing: boolean
+  repeat: boolean
   position: number
   duration: number
   volume: number
@@ -18,10 +19,11 @@ type PlaybackState = {
 
 type Request =
   | { operation: "status" | "play" | "pause" | "next" | "previous" }
-  | { operation: "start"; tracks: Track[]; index: number }
+  | { operation: "start"; tracks: Track[]; index: number; library: boolean }
   | { operation: "sync"; tracks: Track[] }
   | { operation: "seek"; milliseconds: number }
   | { operation: "volume"; level: number }
+  | { operation: "repeat"; enabled: boolean }
 
 function command(request: Request) {
   return invoke<PlaybackState>("android_playback", { request })
@@ -47,6 +49,7 @@ export function useAndroidPlayback(paths: string[]) {
     if (!isAndroid) return
     let active = true
     let pending = false
+    // Refresh system playback state while the app is visible.
     async function refresh() {
       if (document.hidden || pending) return
       pending = true
@@ -73,10 +76,12 @@ export function useAndroidPlayback(paths: string[]) {
     if (isAndroid && hasQueue) void perform({ operation: "sync", tracks })
   }, [hasQueue, perform, tracks])
 
-  function start(path: string) {
-    const index = tracks.findIndex((track) => track.path === path)
-    if (index >= 0) void perform({ operation: "start", tracks, index })
-  }
+  const start = useCallback((path: string, queue: string[], library: boolean) => {
+    const index = queue.indexOf(path)
+    if (index >= 0) void perform({
+      operation: "start", tracks: queue.map((item) => ({ path: item, title: trackName(item) })), index, library,
+    })
+  }, [perform])
 
   return isAndroid ? { state, error, perform, start } : null
 }

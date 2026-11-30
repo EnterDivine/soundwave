@@ -11,6 +11,7 @@ fn greet(name: &str) -> String {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    // Android provides the native downloader and background playback service.
     #[cfg(target_os = "android")]
     let builder = builder
         .plugin(download::android_plugin())

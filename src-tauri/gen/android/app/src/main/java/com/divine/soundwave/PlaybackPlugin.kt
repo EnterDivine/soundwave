@@ -3,6 +3,7 @@ package com.divine.soundwave
 import android.app.Activity
 import android.content.ComponentName
 import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.appcompat.app.AppCompatActivity
@@ -30,6 +31,7 @@ class PlaybackPlugin(activity: Activity) : Plugin(activity) {
 
     @Command
     fun playback(invoke: Invoke) {
+        // Run MediaController operations on its application thread.
         main.post {
             val future = connection ?: MediaController.Builder(
                 context,
@@ -43,16 +45,17 @@ class PlaybackPlugin(activity: Activity) : Plugin(activity) {
                     when (args.getString("operation")) {
                         "status" -> Unit
                         "start" -> {
-                            val items = mediaItems(args.getJSONArray("tracks"))
+                            val items = mediaItems(args.getJSONArray("tracks"), args.optBoolean("library"))
                             controller.setMediaItems(items, args.getInt("index"), 0)
                             controller.prepare()
                             controller.play()
                         }
+                        // Append new library tracks without adding them to an active playlist queue.
                         "sync" -> {
-                            if (controller.mediaItemCount > 0) {
+                            if (controller.currentMediaItem?.mediaMetadata?.extras?.getBoolean("libraryQueue") == true) {
                                 val existing = (0 until controller.mediaItemCount)
                                     .map { controller.getMediaItemAt(it).mediaId }.toSet()
-                                val added = mediaItems(args.getJSONArray("tracks")).filterNot { it.mediaId in existing }
+                                val added = mediaItems(args.getJSONArray("tracks"), true).filterNot { it.mediaId in existing }
                                 if (added.isNotEmpty()) controller.addMediaItems(added)
                             }
                         }
@@ -66,12 +69,16 @@ class PlaybackPlugin(activity: Activity) : Plugin(activity) {
                         "previous" -> controller.seekToPrevious()
                         "seek" -> controller.seekTo(args.getLong("milliseconds"))
                         "volume" -> controller.volume = args.getDouble("level").toFloat()
+                        "repeat" -> controller.repeatMode =
+                            if (args.getBoolean("enabled")) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
                         else -> error("Unknown playback operation.")
                     }
+                    // Send session state back so the drawer reflects Android system controls.
                     val state = JSObject().apply {
                         put("path", controller.currentMediaItem?.mediaId)
                         put("title", controller.mediaMetadata.title?.toString())
                         put("playing", controller.playWhenReady && controller.playbackState != Player.STATE_ENDED && controller.playerError == null)
+                        put("repeat", controller.repeatMode == Player.REPEAT_MODE_ONE)
                         put("position", controller.currentPosition.coerceAtLeast(0))
                         put("duration", controller.duration.takeIf { it != C.TIME_UNSET } ?: 0L)
                         put("volume", controller.volume.toDouble())
@@ -90,7 +97,7 @@ class PlaybackPlugin(activity: Activity) : Plugin(activity) {
         }
     }
 
-    private fun mediaItems(tracks: JSONArray): List<MediaItem> = List(tracks.length()) { index ->
+    private fun mediaItems(tracks: JSONArray, library: Boolean): List<MediaItem> = List(tracks.length()) { index ->
         val track = tracks.getJSONObject(index)
         val path = track.getString("path")
         MediaItem.Builder()
@@ -99,11 +106,13 @@ class PlaybackPlugin(activity: Activity) : Plugin(activity) {
             .setMediaMetadata(MediaMetadata.Builder()
                 .setTitle(track.getString("title"))
                 .setArtist(context.getString(R.string.app_name))
+                .setExtras(Bundle().apply { putBoolean("libraryQueue", library) })
                 .build())
             .build()
     }
 
     override fun onDestroy(activity: AppCompatActivity) {
+        // Release the activity controller while the service owns playback.
         connection?.let(MediaController::releaseFuture)
         connection = null
         super.onDestroy(activity)

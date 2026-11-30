@@ -27,14 +27,28 @@ pub struct Track {
 #[serde(tag = "operation", rename_all = "lowercase")]
 pub enum Request {
     Status,
-    Start { tracks: Vec<Track>, index: usize },
-    Sync { tracks: Vec<Track> },
+    Start {
+        tracks: Vec<Track>,
+        index: usize,
+        #[serde(default)]
+        library: bool,
+    },
+    Sync {
+        tracks: Vec<Track>,
+    },
     Play,
     Pause,
     Next,
     Previous,
-    Seek { milliseconds: u64 },
-    Volume { level: f32 },
+    Seek {
+        milliseconds: u64,
+    },
+    Volume {
+        level: f32,
+    },
+    Repeat {
+        enabled: bool,
+    },
 }
 
 #[tauri::command]
@@ -42,11 +56,12 @@ pub async fn android_playback(
     app: AppHandle,
     mut request: Request,
 ) -> Result<serde_json::Value, String> {
-    if let Request::Start { tracks, index } = &request {
+    if let Request::Start { tracks, index, .. } = &request {
         if *index >= tracks.len() {
             return Err("Select a downloaded audio track first.".into());
         }
     }
+    // Validate local audio paths before handing them to Android.
     if let Request::Start { tracks, .. } | Request::Sync { tracks } = &mut request {
         for track in tracks {
             track.path = validate_audio_path(&app, &track.path)?;

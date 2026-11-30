@@ -95,6 +95,7 @@ abstract class StageFfmpegRuntime : DefaultTask() {
     }
 }
 
+// Add the staged C++ runtime to the APK's native libraries.
 val ffmpegRuntimeDir = layout.buildDirectory.dir("generated/ffmpeg-runtime")
 val stageFfmpegRuntime = tasks.register<StageFfmpegRuntime>("stageFfmpegRuntime") {
     sysrootLibraries.set(androidComponents.sdkComponents.ndkDirectory.map { ndk ->

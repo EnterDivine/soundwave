@@ -24,6 +24,7 @@ pub enum AudioFormat {
     Mp3,
     Wav,
     Ogg,
+    Opus,
 }
 
 #[tauri::command]
@@ -34,11 +35,15 @@ pub async fn download_audio(
     bitrate_kbps: Option<u16>,
 ) -> Result<PathBuf, String> {
     let url = youtube_video_url(&url)?;
+    // Validate encoding options before passing them to yt-dlp.
     let (format, bitrate) = match (format, bitrate_kbps) {
         (AudioFormat::Mp3, None) => ("mp3", Some(128)),
         (AudioFormat::Ogg, None) => ("ogg", Some(128)),
         (AudioFormat::Ogg, Some(rate @ (96 | 128 | 256))) => ("ogg", Some(rate)),
         (AudioFormat::Ogg, Some(_)) => return Err("Unsupported OGG bitrate.".into()),
+        (AudioFormat::Opus, None) => ("opus", Some(128)),
+        (AudioFormat::Opus, Some(rate @ (96 | 128 | 256))) => ("opus", Some(rate)),
+        (AudioFormat::Opus, Some(_)) => return Err("Unsupported Opus bitrate.".into()),
         (
             AudioFormat::Mp3,
             Some(
@@ -64,6 +69,7 @@ pub async fn download_audio(
 }
 
 #[tauri::command]
+// Fetch metadata without saving a media file.
 pub async fn preview_audio(app: AppHandle, url: String) -> Result<serde_json::Value, String> {
     let url = youtube_video_url(&url)?;
     let args = [
@@ -95,6 +101,7 @@ fn audio_directory(app: &AppHandle) -> Result<PathBuf, String> {
 
 fn allow_audio(app: &AppHandle, path: PathBuf) -> Result<PathBuf, String> {
     let canonical = validate_audio_path(app, &path)?;
+    // Expose the validated track to the WebView audio player.
     app.asset_protocol_scope()
         .allow_file(&canonical)
         .map_err(|error| error.to_string())?;
@@ -105,6 +112,7 @@ pub(crate) fn validate_audio_path(
     app: &AppHandle,
     path: &std::path::Path,
 ) -> Result<PathBuf, String> {
+    // Resolve symlinks before checking that the track belongs to Soundwave.
     let canonical = path.canonicalize().map_err(|error| error.to_string())?;
     let directory = audio_directory(app)?
         .canonicalize()
@@ -117,7 +125,7 @@ pub(crate) fn validate_audio_path(
             canonical
                 .extension()
                 .and_then(|extension| extension.to_str()),
-            Some("mp3" | "wav" | "ogg")
+            Some("mp3" | "wav" | "ogg" | "opus")
         )
     {
         return Err("The file is not a supported Soundwave audio track.".into());
@@ -139,7 +147,7 @@ pub async fn list_audio(app: AppHandle) -> Result<Vec<PathBuf>, String> {
         .filter(|path| {
             matches!(
                 path.extension().and_then(|extension| extension.to_str()),
-                Some("mp3" | "wav" | "ogg")
+                Some("mp3" | "wav" | "ogg" | "opus")
             )
         })
         .filter_map(|path| allow_audio(&app, path).ok())
@@ -148,8 +156,13 @@ pub async fn list_audio(app: AppHandle) -> Result<Vec<PathBuf>, String> {
     Ok(paths)
 }
 
+// Share encoding arguments across the desktop and Android downloaders.
 fn download_args(format: &str, bitrate: Option<u16>) -> Vec<String> {
-    let suffix = bitrate.map_or_else(|| format.to_owned(), |rate| format!("{rate}kbps"));
+    let suffix = match bitrate {
+        Some(rate) if format == "opus" => format!("opus-{rate}kbps"),
+        Some(rate) => format!("{rate}kbps"),
+        None => format.to_owned(),
+    };
     let template = format!("%(title).100s [%(id)s] [{suffix}].%(ext)s");
     let mut args = [
         "--ignore-config",
@@ -157,10 +170,11 @@ fn download_args(format: &str, bitrate: Option<u16>) -> Vec<String> {
         "--no-overwrites",
         "--no-simulate",
         "--format",
-        if format == "ogg" {
-            "bestaudio[acodec!^=?vorbis]/best[acodec!^=?vorbis]"
-        } else {
-            "bestaudio[acodec!=mp3]/best[acodec!=mp3]"
+        match format {
+            "ogg" => "bestaudio[acodec!^=?vorbis]/best[acodec!^=?vorbis]",
+            // Select a different source codec so yt-dlp honors the requested bitrate.
+            "opus" => "bestaudio[acodec!^=?opus]/best[acodec!^=?opus]",
+            _ => "bestaudio[acodec!=mp3]/best[acodec!=mp3]",
         },
         "--extract-audio",
         "--audio-format",
@@ -177,11 +191,12 @@ fn download_args(format: &str, bitrate: Option<u16>) -> Vec<String> {
             "--audio-quality".into(),
             format!("{rate}K"),
             "--postprocessor-args".into(),
-            if format == "ogg" {
-                "ExtractAudio+ffmpeg_o:-ar 44100 -ac 2".into()
-            } else {
-                "ExtractAudio+ffmpeg_o:-ar 44100".into()
-            },
+            match format {
+                "ogg" => "ExtractAudio+ffmpeg_o:-ar 44100 -ac 2",
+                "opus" => "ExtractAudio+ffmpeg_o:-ar 48000 -vbr off",
+                _ => "ExtractAudio+ffmpeg_o:-ar 44100",
+            }
+            .into(),
         ]);
     }
     args
@@ -256,6 +271,7 @@ async fn run_downloader(
     .map_err(|error| format!("Download task failed: {error}"))?
 }
 
+// Normalize supported YouTube links to a single video ID.
 fn youtube_video_url(input: &str) -> Result<String, String> {
     let invalid_url = || "Enter a valid YouTube video URL.".to_owned();
     let url = Url::parse(input.trim()).map_err(|_| invalid_url())?;
