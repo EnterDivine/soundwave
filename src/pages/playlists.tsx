@@ -2,7 +2,6 @@ import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
 import { Input } from "@/components/ui/input"
 import { ListMagnifyingGlassIcon } from "@phosphor-icons/react"
-import Playlist from "./playlist/playlist"
 import { Link } from "react-router"
 
 const Playlists = () => {

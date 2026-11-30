@@ -16,6 +16,11 @@
 -keep class com.divine.soundwave.AudioDownloadPlugin {
     public <init>(android.app.Activity);
     @app.tauri.annotation.Command public void *(app.tauri.plugin.Invoke);
+    @app.tauri.annotation.PermissionCallback public void *(app.tauri.plugin.Invoke);
+}
+-keep class com.divine.soundwave.PlaybackPlugin {
+    public <init>(android.app.Activity);
+    @app.tauri.annotation.Command public void *(app.tauri.plugin.Invoke);
 }
 
 # Uncomment this to preserve the line number information for

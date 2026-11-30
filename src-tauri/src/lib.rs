@@ -1,4 +1,6 @@
 mod download;
+#[cfg(target_os = "android")]
+mod playback;
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 #[tauri::command]
@@ -10,10 +12,19 @@ fn greet(name: &str) -> String {
 pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(download::android_plugin());
+    let builder = builder
+        .plugin(download::android_plugin())
+        .plugin(playback::android_plugin());
 
     builder
-        .invoke_handler(tauri::generate_handler![greet, download::download_audio])
+        .invoke_handler(tauri::generate_handler![
+            greet,
+            download::download_audio,
+            download::preview_audio,
+            download::list_audio,
+            #[cfg(target_os = "android")]
+            playback::android_playback
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

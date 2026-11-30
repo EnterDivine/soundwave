@@ -1,6 +1,6 @@
-use std::path::PathBuf;
+use std::{fs, io, path::PathBuf};
 #[cfg(not(target_os = "android"))]
-use std::{fs, io, process::Command, sync::Mutex};
+use std::{process::Command, sync::Mutex};
 
 use serde::Deserialize;
 use tauri::{AppHandle, Manager, Url};
@@ -23,6 +23,7 @@ pub fn android_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 pub enum AudioFormat {
     Mp3,
     Wav,
+    Ogg,
 }
 
 #[tauri::command]
@@ -35,6 +36,9 @@ pub async fn download_audio(
     let url = youtube_video_url(&url)?;
     let (format, bitrate) = match (format, bitrate_kbps) {
         (AudioFormat::Mp3, None) => ("mp3", Some(128)),
+        (AudioFormat::Ogg, None) => ("ogg", Some(128)),
+        (AudioFormat::Ogg, Some(rate @ (96 | 128 | 256))) => ("ogg", Some(rate)),
+        (AudioFormat::Ogg, Some(_)) => return Err("Unsupported OGG bitrate.".into()),
         (
             AudioFormat::Mp3,
             Some(
@@ -50,13 +54,98 @@ pub async fn download_audio(
         }
     };
     let args = download_args(format, bitrate);
-    let stdout = run_downloader(app, url, args).await?;
+    let stdout = run_downloader(app.clone(), url, args, true).await?;
     let path: PathBuf = serde_json::from_slice(&stdout)
         .map_err(|error| format!("yt-dlp did not report a valid output path: {error}"))?;
     if !path.is_file() || path.extension().and_then(|value| value.to_str()) != Some(format) {
         return Err(format!("yt-dlp did not produce a {format} file."));
     }
+    allow_audio(&app, path)
+}
+
+#[tauri::command]
+pub async fn preview_audio(app: AppHandle, url: String) -> Result<serde_json::Value, String> {
+    let url = youtube_video_url(&url)?;
+    let args = [
+        "--ignore-config",
+        "--no-playlist",
+        "--skip-download",
+        "--dump-single-json",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let data = run_downloader(app, url, args, false).await?;
+    let info: serde_json::Value = serde_json::from_slice(&data)
+        .map_err(|error| format!("Could not read video details: {error}"))?;
+    Ok(serde_json::json!({
+        "title": info["title"], "uploader": info["uploader"],
+        "thumbnail": info["thumbnail"], "duration": info["duration"],
+    }))
+}
+
+fn audio_directory(app: &AppHandle) -> Result<PathBuf, String> {
+    #[cfg(target_os = "android")]
+    let directory = app.path().app_data_dir().map(|path| path.join("files"));
+    #[cfg(not(target_os = "android"))]
+    let directory = app.path().download_dir();
+    directory
+        .map(|path| path.join("Soundwave"))
+        .map_err(|error| format!("Could not find the audio folder: {error}"))
+}
+
+fn allow_audio(app: &AppHandle, path: PathBuf) -> Result<PathBuf, String> {
+    let canonical = validate_audio_path(app, &path)?;
+    app.asset_protocol_scope()
+        .allow_file(&canonical)
+        .map_err(|error| error.to_string())?;
     Ok(path)
+}
+
+pub(crate) fn validate_audio_path(
+    app: &AppHandle,
+    path: &std::path::Path,
+) -> Result<PathBuf, String> {
+    let canonical = path.canonicalize().map_err(|error| error.to_string())?;
+    let directory = audio_directory(app)?
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if canonical.parent() != Some(directory.as_path()) {
+        return Err("The audio file is outside the Soundwave folder.".into());
+    }
+    if !canonical.is_file()
+        || !matches!(
+            canonical
+                .extension()
+                .and_then(|extension| extension.to_str()),
+            Some("mp3" | "wav" | "ogg")
+        )
+    {
+        return Err("The file is not a supported Soundwave audio track.".into());
+    }
+    Ok(canonical)
+}
+
+#[tauri::command]
+pub async fn list_audio(app: AppHandle) -> Result<Vec<PathBuf>, String> {
+    let entries = match fs::read_dir(audio_directory(&app)?) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut paths = entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .map(|entry| entry.path())
+        .filter(|path| {
+            matches!(
+                path.extension().and_then(|extension| extension.to_str()),
+                Some("mp3" | "wav" | "ogg")
+            )
+        })
+        .filter_map(|path| allow_audio(&app, path).ok())
+        .collect::<Vec<_>>();
+    paths.sort();
+    Ok(paths)
 }
 
 fn download_args(format: &str, bitrate: Option<u16>) -> Vec<String> {
@@ -68,10 +157,14 @@ fn download_args(format: &str, bitrate: Option<u16>) -> Vec<String> {
         "--no-overwrites",
         "--no-simulate",
         "--format",
-        "bestaudio[acodec!=mp3]/best[acodec!=mp3]",
+        if format == "ogg" {
+            "bestaudio[acodec!^=?vorbis]/best[acodec!^=?vorbis]"
+        } else {
+            "bestaudio[acodec!=mp3]/best[acodec!=mp3]"
+        },
         "--extract-audio",
         "--audio-format",
-        format,
+        if format == "ogg" { "vorbis" } else { format },
         "--print",
         "after_move:%(filepath)j",
         "--output",
@@ -84,32 +177,42 @@ fn download_args(format: &str, bitrate: Option<u16>) -> Vec<String> {
             "--audio-quality".into(),
             format!("{rate}K"),
             "--postprocessor-args".into(),
-            "ExtractAudio+ffmpeg_o:-ar 44100".into(),
+            if format == "ogg" {
+                "ExtractAudio+ffmpeg_o:-ar 44100 -ac 2".into()
+            } else {
+                "ExtractAudio+ffmpeg_o:-ar 44100".into()
+            },
         ]);
     }
     args
 }
 
 #[cfg(target_os = "android")]
-async fn run_downloader(app: AppHandle, url: String, args: Vec<String>) -> Result<Vec<u8>, String> {
+async fn run_downloader(
+    app: AppHandle,
+    url: String,
+    args: Vec<String>,
+    publish: bool,
+) -> Result<Vec<u8>, String> {
     let stdout: String = app
         .state::<tauri::plugin::PluginHandle<tauri::Wry>>()
         .run_mobile_plugin_async(
             "download",
-            serde_json::json!({ "url": url, "options": args }),
+            serde_json::json!({ "url": url, "options": args, "publish": publish }),
         )
         .await
-        .map_err(|error| format!("Android audio download failed: {error}"))?;
+        .map_err(|error| format!("Android download failed: {error}"))?;
     Ok(stdout.into_bytes())
 }
 
 #[cfg(not(target_os = "android"))]
-async fn run_downloader(app: AppHandle, url: String, args: Vec<String>) -> Result<Vec<u8>, String> {
-    let directory = app
-        .path()
-        .download_dir()
-        .map_err(|error| format!("Could not find the Downloads folder: {error}"))?
-        .join("Soundwave");
+async fn run_downloader(
+    app: AppHandle,
+    url: String,
+    args: Vec<String>,
+    _publish: bool,
+) -> Result<Vec<u8>, String> {
+    let directory = audio_directory(&app)?;
 
     tauri::async_runtime::spawn_blocking(move || {
         // yt-dlp uses predictable intermediate and partial filenames for repeated requests.
@@ -119,7 +222,13 @@ async fn run_downloader(app: AppHandle, url: String, args: Vec<String>) -> Resul
         fs::create_dir_all(&directory)
             .map_err(|error| format!("Could not create the Soundwave download folder: {error}"))?;
 
-        let output = Command::new("yt-dlp")
+        let executable = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src/lib/yt-dlp.exe");
+        let executable = if cfg!(all(windows, debug_assertions)) && executable.is_file() {
+            executable
+        } else {
+            PathBuf::from("yt-dlp")
+        };
+        let output = Command::new(executable)
             .args(args)
             .arg("--paths")
             .arg(&directory)
