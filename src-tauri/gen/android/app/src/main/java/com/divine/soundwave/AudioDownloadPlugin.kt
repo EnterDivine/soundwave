@@ -7,6 +7,8 @@ import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Base64
+import app.tauri.plugin.JSObject
 import app.tauri.PermissionState
 import app.tauri.annotation.Command
 import app.tauri.annotation.Permission
@@ -62,11 +64,17 @@ class AudioDownloadPlugin(activity: Activity) : Plugin(activity) {
                     }
                     publishAudio(file)
                 }
-                invoke.resolveObject(response.out)
+                respond(invoke, true, response.out)
             } catch (error: Exception) {
-                invoke.reject(error.message?.takeIf { it.isNotBlank() } ?: "Download failed.")
+                respond(invoke, false, error.message?.takeIf { it.isNotBlank() } ?: "Download failed.")
             }
         }
+    }
+
+    private fun respond(invoke: Invoke, success: Boolean, message: String) {
+        // Tauri reads JNI modified UTF-8 as standard UTF-8. Keep the JSON on the bridge ASCII.
+        val payload = Base64.encodeToString(message.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        invoke.resolve(JSObject().put("success", success).put("payload", payload))
     }
 
     @PermissionCallback

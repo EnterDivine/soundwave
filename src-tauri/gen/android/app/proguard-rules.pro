@@ -23,6 +23,12 @@
     @app.tauri.annotation.Command public void *(app.tauri.plugin.Invoke);
 }
 
+# Commons Compress checks that ZIP extra field implementations are concrete and
+# constructs them reflectively when the downloader unpacks its bundled runtime.
+-keep,allowobfuscation class org.apache.commons.compress.archivers.zip.** implements org.apache.commons.compress.archivers.zip.ZipExtraField {
+    public <init>();
+}
+
 # Uncomment this to preserve the line number information for
 # debugging stack traces.
 #-keepattributes SourceFile,LineNumberTable

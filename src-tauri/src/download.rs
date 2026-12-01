@@ -209,7 +209,15 @@ async fn run_downloader(
     args: Vec<String>,
     publish: bool,
 ) -> Result<Vec<u8>, String> {
-    let stdout: String = app
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+    #[derive(Deserialize)]
+    struct Response {
+        success: bool,
+        payload: String,
+    }
+
+    let response: Response = app
         .state::<tauri::plugin::PluginHandle<tauri::Wry>>()
         .run_mobile_plugin_async(
             "download",
@@ -217,7 +225,17 @@ async fn run_downloader(
         )
         .await
         .map_err(|error| format!("Android download failed: {error}"))?;
-    Ok(stdout.into_bytes())
+    let payload = STANDARD
+        .decode(response.payload)
+        .map_err(|error| format!("Could not decode the Android downloader response: {error}"))?;
+    if response.success {
+        Ok(payload)
+    } else {
+        Err(format!(
+            "Android download failed: {}",
+            String::from_utf8_lossy(&payload)
+        ))
+    }
 }
 
 #[cfg(not(target_os = "android"))]
